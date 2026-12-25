@@ -1,20 +1,38 @@
-# Mantém o Supabase acordado (o plano gratuito pausa após 7 dias sem uso).
+# Mantém o Supabase acordado (o plano gratuito pausa com pouca atividade em 7 dias).
+# Roda 4 vezes por dia, faz várias consultas e tenta de novo se alguma falhar.
 name: Despertador do Supabase
 
 on:
   schedule:
-    - cron: "17 12 */3 * *"   # 09:17 de Brasília, a cada 3 dias
+    - cron: "17 3,9,15,21 * * *"   # 00:17, 06:17, 12:17 e 18:17 de Brasília
   workflow_dispatch:
 
 jobs:
   acordar:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE: https://jaqojwsdtiiemyxpnarp.supabase.co/rest/v1/biblioteca_trabalhos
+      CHAVE: sb_publishable_niSChN_96cRK1sPSntGvhQ_ardxeHQ_
+      ESPERA: "20"
     steps:
       - name: Consultar o banco
         run: |
-          codigo=$(curl -s -o resposta.txt -w "%{http_code}" \
-            "https://jaqojwsdtiiemyxpnarp.supabase.co/rest/v1/biblioteca_trabalhos?select=id&limit=1" \
-            -H "apikey: sb_publishable_niSChN_96cRK1sPSntGvhQ_ardxeHQ_")
-          echo "Resposta do Supabase: $codigo"
-          cat resposta.txt
-          test "$codigo" = "200"
+          consultar() {
+            for tentativa in 1 2 3 4 5; do
+              codigo=$(curl -s -m 30 -o /dev/null -w "%{http_code}" "$BASE?$1" -H "apikey: $CHAVE") || codigo="sem conexão"
+              echo "Consulta '$1' - tentativa $tentativa: $codigo"
+              if [ "$codigo" = "200" ]; then return 0; fi
+              if [ "$tentativa" -lt 5 ]; then sleep $((tentativa * ESPERA)); fi
+            done
+            echo "::error::O Supabase não respondeu. Veja se o projeto está pausado em supabase.com/dashboard e clique em Resume project."
+            return 1
+          }
+          for rodada in 1 2 3; do
+            consultar "select=id&limit=1"
+            consultar "select=id,titulo&order=titulo.asc&limit=50"
+            consultar "select=id,autor&order=autor.asc&limit=50"
+            consultar "select=id,data_apresentacao&order=data_apresentacao.desc&limit=50"
+            sleep 5
+          done
+          echo "Banco acordado."
